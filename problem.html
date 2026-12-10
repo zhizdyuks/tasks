@@ -1,0 +1,36 @@
+async function handleFiles(list){
+  const errs=[], infos=[], placedNow={};
+  for(const file of list){
+    try{
+      const sheets=await readWorkbook(await file.arrayBuffer());
+      let placed=false, skip=null;
+      for(const sh of sheets){
+        const kind=detectKind(sh.rows);
+        if(!kind) continue;
+        if(SKIPPED[kind]){ skip=SKIPPED[kind]; continue; }
+        const parsed = kind===KIND.P2? parseP2(sh.rows) : parseSRC(sh.rows);
+        if(!parsed.length) continue;
+        if(placedNow[kind]) infos.push('два файла одного типа: '+placedNow[kind]+' заменён на '+file.name);
+        placedNow[kind]=file.name;
+        STATE.files[kind]=file.name; STATE.data[kind]=parsed; placed=true;
+        if(parsed.every(x=>!String(x.unit||'').trim()))
+          infos.push(file.name+' — колонка единицы измерения не найдена, ед. изм. не проверяется');
+        if(kind===KIND.SRC && parsed.every(x=>!x.req))
+          infos.push(file.name+' — колонка «Номер заявки» не найдена');
+        break;
+      }
+      if(!placed){
+        if(skip) infos.push(file.name+' — '+skip);
+        else errs.push(file.name+' — не удалось определить тип приложения');
+      }
+    }catch(e){ errs.push(file.name+' — '+e.message); }
+  }
+  // ручной выбор не сбрасываем: он привязан к содержимому строк и переживает догрузку
+  STATE.page=PAGE;
+  if(STATE.data.src){ if(await buildRows()===false) return; }
+  else { STATE.building++; STATE.rows=[]; }
+  render();
+  const msgs=[...errs, ...infos];
+  $('#fileHint').textContent = msgs.length? msgs.join(' · ') : 'Файлы обработаны в браузере, никуда не отправлялись';
+  $('#fileHint').style.color = errs.length? 'var(--bad)' : 'var(--ink-3)';
+}
